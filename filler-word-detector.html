@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FillerScan — Filler Word Detector</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0d0d0d;
+    --surface: #161616;
+    --surface2: #1f1f1f;
+    --border: #2a2a2a;
+    --accent: #c8f135;
+    --accent2: #f1a135;
+    --accent3: #f13560;
+    --text: #f0f0f0;
+    --muted: #666;
+    --highlight-weak: rgba(241, 161, 53, 0.25);
+    --highlight-medium: rgba(241, 53, 96, 0.25);
+    --highlight-strong: rgba(200, 241, 53, 0.2);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Noise texture overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 100;
+    opacity: 0.4;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 28px 48px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .logo {
+    display: flex;
+    align-items: baseline;
+    gap: 2px;
+  }
+
+  .logo-main {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    color: var(--text);
+  }
+
+  .logo-dot {
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+    border-radius: 50%;
+    margin-left: 2px;
+    margin-bottom: 2px;
+    display: inline-block;
+  }
+
+  .tagline {
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+  }
+
+  .hero {
+    padding: 64px 48px 40px;
+    max-width: 900px;
+  }
+
+  .hero h1 {
+    font-size: clamp(42px, 6vw, 72px);
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -2px;
+    margin-bottom: 16px;
+  }
+
+  .hero h1 span {
+    color: var(--accent);
+  }
+
+  .hero p {
+    font-family: 'DM Mono', monospace;
+    font-size: 14px;
+    color: var(--muted);
+    max-width: 500px;
+    line-height: 1.7;
+  }
+
+  .main {
+    padding: 0 48px 80px;
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    gap: 24px;
+    max-width: 1200px;
+  }
+
+  .editor-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .textarea-wrapper {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    transition: border-color 0.2s;
+  }
+
+  .textarea-wrapper:focus-within {
+    border-color: var(--accent);
+  }
+
+  .textarea-label {
+    position: absolute;
+    top: 16px;
+    left: 20px;
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    text-transform: uppercase;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  textarea {
+    width: 100%;
+    min-height: 280px;
+    padding: 44px 20px 20px;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    font-size: 14px;
+    line-height: 1.8;
+    resize: vertical;
+  }
+
+  textarea::placeholder {
+    color: #333;
+  }
+
+  .output-wrapper {
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    min-height: 280px;
+    padding: 44px 20px 20px;
+    position: relative;
+    font-family: 'DM Mono', monospace;
+    font-size: 14px;
+    line-height: 1.8;
+    display: none;
+  }
+
+  .output-label {
+    position: absolute;
+    top: 16px;
+    left: 20px;
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .highlighted-text {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+
+  mark.filler-weak {
+    background: var(--highlight-weak);
+    color: var(--accent2);
+    border-radius: 3px;
+    padding: 1px 3px;
+    font-weight: 500;
+  }
+
+  mark.filler-medium {
+    background: var(--highlight-medium);
+    color: var(--accent3);
+    border-radius: 3px;
+    padding: 1px 3px;
+    font-weight: 500;
+  }
+
+  mark.filler-strong {
+    background: var(--highlight-strong);
+    color: var(--accent);
+    border-radius: 3px;
+    padding: 1px 3px;
+    font-weight: 500;
+  }
+
+  .actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .btn-scan {
+    background: var(--accent);
+    color: #0d0d0d;
+    border: none;
+    padding: 14px 32px;
+    font-family: 'Syne', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.15s;
+  }
+
+  .btn-scan:hover {
+    background: #d9ff3d;
+    transform: translateY(-1px);
+  }
+
+  .btn-scan:active {
+    transform: translateY(0);
+  }
+
+  .btn-clear {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 14px 24px;
+    font-family: 'Syne', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.15s;
+  }
+
+  .btn-clear:hover {
+    color: var(--text);
+    border-color: var(--muted);
+  }
+
+  .word-count-bar {
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+    padding: 8px 0;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .score-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 28px;
+    text-align: center;
+  }
+
+  .score-label {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  .score-value {
+    font-size: 72px;
+    font-weight: 800;
+    letter-spacing: -3px;
+    line-height: 1;
+    margin-bottom: 8px;
+    transition: color 0.3s;
+  }
+
+  .score-grade {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    padding: 4px 12px;
+    border-radius: 2px;
+    display: inline-block;
+    margin-bottom: 16px;
+  }
+
+  .score-desc {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+
+  .stats-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 24px;
+  }
+
+  .stats-title {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 20px;
+  }
+
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .stat-row:last-child {
+    border-bottom: none;
+  }
+
+  .stat-name {
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .stat-val {
+    font-size: 16px;
+    font-weight: 700;
+    font-family: 'DM Mono', monospace;
+  }
+
+  .filler-list-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 24px;
+    display: none;
+  }
+
+  .filler-list-title {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 16px;
+  }
+
+  .filler-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 4px 4px 0;
+    padding: 4px 10px;
+    border-radius: 2px;
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .filler-tag .count {
+    font-size: 10px;
+    opacity: 0.7;
+  }
+
+  .filler-tag.weak {
+    background: rgba(241, 161, 53, 0.15);
+    color: var(--accent2);
+    border: 1px solid rgba(241, 161, 53, 0.3);
+  }
+
+  .filler-tag.medium {
+    background: rgba(241, 53, 96, 0.15);
+    color: var(--accent3);
+    border: 1px solid rgba(241, 53, 96, 0.3);
+  }
+
+  .filler-tag.strong {
+    background: rgba(200, 241, 53, 0.1);
+    color: var(--accent);
+    border: 1px solid rgba(200, 241, 53, 0.25);
+  }
+
+  .legend {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  .dot-weak { background: var(--accent2); }
+  .dot-medium { background: var(--accent3); }
+  .dot-strong { background: var(--accent); }
+
+  .empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: #333;
+    line-height: 2;
+  }
+
+  .empty-state .big {
+    font-size: 40px;
+    display: block;
+    margin-bottom: 12px;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .animate-in {
+    animation: fadeIn 0.3s ease forwards;
+  }
+
+  @media (max-width: 768px) {
+    header { padding: 20px 24px; }
+    .hero { padding: 40px 24px 24px; }
+    .main { padding: 0 24px 60px; grid-template-columns: 1fr; }
+    .sidebar { order: -1; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <span class="logo-main">FillerScan</span><span class="logo-dot"></span>
+  </div>
+  <span class="tagline">filler word detector</span>
+</header>
+
+<div class="hero">
+  <h1>Cut the <span>fluff.</span><br>Keep the signal.</h1>
+  <p>Paste your text below. We'll scan for filler words, hedging language, and weak phrases — then show you exactly where to tighten up.</p>
+</div>
+
+<div class="main">
+  <div class="editor-panel">
+
+    <div class="textarea-wrapper">
+      <span class="textarea-label">Your Text</span>
+      <textarea id="inputText" placeholder="Paste your essay, script, email, transcript, or any text here..."></textarea>
+    </div>
+
+    <div class="actions">
+      <button class="btn-scan" onclick="scanText()">Scan for Fillers</button>
+      <button class="btn-clear" onclick="clearAll()">Clear</button>
+      <span class="word-count-bar" id="wordCountBar">0 words</span>
+    </div>
+
+    <div class="output-wrapper" id="outputWrapper">
+      <span class="output-label">Highlighted Result</span>
+      <div class="legend">
+        <div class="legend-item"><div class="legend-dot dot-strong"></div> High frequency</div>
+        <div class="legend-item"><div class="legend-dot dot-medium"></div> Overused</div>
+        <div class="legend-item"><div class="legend-dot dot-weak"></div> Hedging / weak</div>
+      </div>
+      <div class="highlighted-text" id="highlightedText"></div>
+    </div>
+
+  </div>
+
+  <div class="sidebar">
+
+    <div class="score-card">
+      <div class="score-label">Clarity Score</div>
+      <div class="score-value" id="scoreValue">—</div>
+      <div class="score-grade" id="scoreGrade"></div>
+      <div class="score-desc" id="scoreDesc">Paste your text and scan to get your clarity score.</div>
+    </div>
+
+    <div class="stats-card">
+      <div class="stats-title">Stats</div>
+      <div class="stat-row">
+        <span class="stat-name">Total words</span>
+        <span class="stat-val" id="statWords">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-name">Filler words</span>
+        <span class="stat-val" id="statFillers">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-name">Filler rate</span>
+        <span class="stat-val" id="statRate">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-name">Unique fillers</span>
+        <span class="stat-val" id="statUnique">—</span>
+      </div>
+    </div>
+
+    <div class="filler-list-card" id="fillerListCard">
+      <div class="filler-list-title">Detected Fillers</div>
+      <div id="fillerTagsContainer"></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  // Filler word dictionary with severity levels
+  // strong = high frequency / very commonly overused
+  // medium = overused hedging or padding
+  // weak = mild hedging or softeners
+  const fillerWords = {
+    strong: [
+      'very', 'really', 'just', 'actually', 'basically', 'literally',
+      'honestly', 'seriously', 'totally', 'absolutely', 'completely',
+      'definitely', 'certainly', 'obviously', 'clearly', 'simply',
+      'quite', 'rather', 'pretty', 'fairly', 'extremely', 'incredibly'
+    ],
+    medium: [
+      'um', 'uh', 'er', 'like', 'you know', 'i mean', 'sort of',
+      'kind of', 'kinda', 'sorta', 'right', 'okay', 'so', 'well',
+      'anyway', 'essentially', 'generally', 'usually', 'typically',
+      'normally', 'basically speaking', 'at the end of the day',
+      'in terms of', 'the fact that', 'due to the fact that',
+      'as a matter of fact', 'for all intents and purposes'
+    ],
+    weak: [
+      'perhaps', 'maybe', 'possibly', 'somewhat', 'slightly',
+      'a little', 'a bit', 'in some ways', 'to some extent',
+      'more or less', 'almost', 'nearly', 'virtually', 'practically',
+      'seemingly', 'apparently', 'supposedly', 'arguably', 'relatively'
+    ]
+  };
+
+  // Build a flat lookup map
+  const fillerMap = {};
+  Object.entries(fillerWords).forEach(([level, words]) => {
+    words.forEach(w => fillerMap[w.toLowerCase()] = level);
+  });
+
+  // Sort multi-word phrases first (longer first to avoid partial matches)
+  const allFillers = Object.keys(fillerMap).sort((a, b) => b.length - a.length);
+
+  function escapeHtml(text) {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function getWords(text) {
+    return text.trim().split(/\s+/).filter(w => w.length > 0);
+  }
+
+  function scanText() {
+    const input = document.getElementById('inputText').value.trim();
+    if (!input) return;
+
+    const totalWords = getWords(input).length;
+    const found = {};
+    let fillerCount = 0;
+
+    // Build highlighted HTML — use regex to find and wrap fillers
+    let highlighted = input;
+
+    // Process multi-word phrases first, then single words
+    allFillers.forEach(filler => {
+      const level = fillerMap[filler];
+      const escaped = filler.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
+      highlighted = highlighted.replace(regex, match => {
+        const lc = match.toLowerCase();
+        if (!found[lc]) found[lc] = { count: 0, level };
+        found[lc].count++;
+        fillerCount++;
+        return `<mark class="filler-${level}">${match}</mark>`;
+      });
+    });
+
+    // Display output
+    document.getElementById('highlightedText').innerHTML = escapeHtml(input)
+      .replace(/\n/g, '<br>');
+
+    // Re-do with actual highlighting (don't double-escape)
+    document.getElementById('highlightedText').innerHTML = highlightText(input);
+
+    document.getElementById('outputWrapper').style.display = 'block';
+    document.getElementById('outputWrapper').classList.add('animate-in');
+
+    // Stats
+    const fillerRate = totalWords > 0 ? ((fillerCount / totalWords) * 100).toFixed(1) : 0;
+    const uniqueFillers = Object.keys(found).length;
+    const score = Math.max(0, Math.round(100 - (fillerRate * 4)));
+
+    document.getElementById('statWords').textContent = totalWords.toLocaleString();
+    document.getElementById('statFillers').textContent = fillerCount;
+    document.getElementById('statRate').textContent = fillerRate + '%';
+    document.getElementById('statUnique').textContent = uniqueFillers;
+
+    // Score display
+    const scoreEl = document.getElementById('scoreValue');
+    const gradeEl = document.getElementById('scoreGrade');
+    const descEl = document.getElementById('scoreDesc');
+    scoreEl.textContent = score;
+
+    if (score >= 85) {
+      scoreEl.style.color = '#c8f135';
+      gradeEl.textContent = 'Excellent';
+      gradeEl.style.cssText = 'background:rgba(200,241,53,0.15);color:#c8f135;border:1px solid rgba(200,241,53,0.3);';
+      descEl.textContent = 'Your writing is tight and direct. Very few unnecessary words detected.';
+    } else if (score >= 65) {
+      scoreEl.style.color = '#f1a135';
+      gradeEl.textContent = 'Good';
+      gradeEl.style.cssText = 'background:rgba(241,161,53,0.15);color:#f1a135;border:1px solid rgba(241,161,53,0.3);';
+      descEl.textContent = 'Some filler words present. Review the highlighted words and consider cutting.';
+    } else if (score >= 40) {
+      scoreEl.style.color = '#f13560';
+      gradeEl.textContent = 'Needs Work';
+      gradeEl.style.cssText = 'background:rgba(241,53,96,0.15);color:#f13560;border:1px solid rgba(241,53,96,0.3);';
+      descEl.textContent = 'Quite a few filler words. Removing them will significantly sharpen your writing.';
+    } else {
+      scoreEl.style.color = '#f13560';
+      gradeEl.textContent = 'Heavy Filler';
+      gradeEl.style.cssText = 'background:rgba(241,53,96,0.2);color:#f13560;border:1px solid rgba(241,53,96,0.4);';
+      descEl.textContent = 'High filler density detected. Focus on cutting words that don\'t add meaning.';
+    }
+
+    // Filler tags
+    if (uniqueFillers > 0) {
+      const container = document.getElementById('fillerTagsContainer');
+      container.innerHTML = '';
+      const sorted = Object.entries(found).sort((a, b) => b[1].count - a[1].count);
+      sorted.forEach(([word, data]) => {
+        const tag = document.createElement('span');
+        tag.className = `filler-tag ${data.level}`;
+        tag.innerHTML = `${word} <span class="count">×${data.count}</span>`;
+        container.appendChild(tag);
+      });
+      document.getElementById('fillerListCard').style.display = 'block';
+      document.getElementById('fillerListCard').classList.add('animate-in');
+    }
+  }
+
+  function highlightText(text) {
+    // Escape HTML first
+    let result = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    // Apply highlights for multi-word phrases first, single words second
+    allFillers.forEach(filler => {
+      const level = fillerMap[filler];
+      const escapedFiller = filler.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`(?<![a-zA-Z>])${escapedFiller}(?![a-zA-Z<])`, 'gi');
+      result = result.replace(regex, match => {
+        return `<mark class="filler-${level}">${match}</mark>`;
+      });
+    });
+
+    return result.replace(/\n/g, '<br>');
+  }
+
+  function clearAll() {
+    document.getElementById('inputText').value = '';
+    document.getElementById('outputWrapper').style.display = 'none';
+    document.getElementById('fillerListCard').style.display = 'none';
+    document.getElementById('scoreValue').textContent = '—';
+    document.getElementById('scoreGrade').textContent = '';
+    document.getElementById('scoreDesc').textContent = 'Paste your text and scan to get your clarity score.';
+    document.getElementById('statWords').textContent = '—';
+    document.getElementById('statFillers').textContent = '—';
+    document.getElementById('statRate').textContent = '—';
+    document.getElementById('statUnique').textContent = '—';
+    document.getElementById('wordCountBar').textContent = '0 words';
+  }
+
+  // Live word count
+  document.getElementById('inputText').addEventListener('input', function() {
+    const words = getWords(this.value);
+    document.getElementById('wordCountBar').textContent = words.length + (words.length === 1 ? ' word' : ' words');
+  });
+
+  // Allow Enter to trigger scan (Ctrl+Enter)
+  document.getElementById('inputText').addEventListener('keydown', function(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') scanText();
+  });
+</script>
+
+</body>
+</html>
